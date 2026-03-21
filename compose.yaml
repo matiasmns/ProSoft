@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: prosoft
+      POSTGRES_USER: prosoft
+      POSTGRES_PASSWORD: prosoft
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prosoft -d prosoft"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      PROSOFT_APP_NAME: ProSoft API
+      PROSOFT_CORS_ORIGINS: http://localhost:5173
+      PROSOFT_DATABASE_URL: postgresql+psycopg://prosoft:prosoft@postgres:5432/prosoft
+      PROSOFT_STORAGE_DIR: /app/data
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  backend_data:
