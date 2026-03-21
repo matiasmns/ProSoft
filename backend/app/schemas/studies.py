@@ -48,6 +48,16 @@ class FractionResult(BaseModel):
     concentration: float
 
 
+class FractionSegmentation(BaseModel):
+    code: FractionCode
+    label: str
+    start_x: float
+    end_x: float
+    peak_x: float
+    peak_y: float
+    percentage: float
+
+
 class FractionReference(BaseModel):
     code: FractionCode
     percentage: float = Field(ge=0, le=100)
@@ -183,6 +193,7 @@ class StudyRecord(BaseModel):
     created_at: datetime
     algorithm_version: str
     fractions: list[FractionResult]
+    fraction_segments: list[FractionSegmentation]
     technical_alerts: list[str]
     densitogram: list[DensitogramPoint]
     calibration: StudyCalibrationRecord | None = None

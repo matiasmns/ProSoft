@@ -32,7 +32,7 @@ export function StudyCard({ study, onCalibrationSaved }: Props) {
             {study.sample_notes ? <p className="mt-2 text-sm text-input-text">Notas: {study.sample_notes}</p> : null}
           </div>
           <div className="h-[320px] rounded-[24px] border border-input-border bg-input-bg p-3">
-            <DensitogramChart data={study.densitogram} />
+            <DensitogramChart data={study.densitogram} segments={study.fraction_segments} />
           </div>
           <StudyCalibrationPanel study={study} onCalibrationSaved={onCalibrationSaved} />
         </div>

@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 import numpy as np
 
 
-ALGORITHM_VERSION = "0.3.2-image-rebalance"
+ALGORITHM_VERSION = "0.3.3-fraction-segmentation"
 
 
 def test_create_study_from_curve_extracts_real_profile(client: TestClient) -> None:
@@ -30,6 +30,7 @@ def test_create_study_from_curve_extracts_real_profile(client: TestClient) -> No
     assert len(payload["densitogram"]) == 256
     assert round(sum(fraction["percentage"] for fraction in payload["fractions"]), 2) == 100.0
     assert payload["fractions"][0]["percentage"] > payload["fractions"][1]["percentage"]
+    _assert_valid_fraction_segments(payload)
     assert any("Curva interpretada" in alert for alert in payload["technical_alerts"])
 
 
@@ -57,6 +58,7 @@ def test_create_study_from_image_extracts_real_profile(client: TestClient) -> No
     assert len(payload["densitogram"]) == 256
     assert round(sum(fraction["percentage"] for fraction in payload["fractions"]), 2) == 100.0
     assert payload["fractions"][0]["percentage"] > payload["fractions"][1]["percentage"]
+    _assert_valid_fraction_segments(payload)
     assert any("imagen" in alert.lower() for alert in payload["technical_alerts"])
 
 
@@ -294,3 +296,21 @@ def _protein_like_profile(x_values: np.ndarray) -> np.ndarray:
     for amplitude, center, width in components:
         y_values += amplitude * np.exp(-((x_values - center) ** 2) / (2 * width**2))
     return y_values
+
+
+def _assert_valid_fraction_segments(payload: dict[str, object]) -> None:
+    fraction_segments = payload["fraction_segments"]
+    assert isinstance(fraction_segments, list)
+    assert len(fraction_segments) == 5
+
+    expected_codes = ["ALB", "A1", "A2", "BET", "GAM"]
+    assert [segment["code"] for segment in fraction_segments] == expected_codes
+
+    for index, segment in enumerate(fraction_segments):
+        assert segment["start_x"] < segment["end_x"]
+        assert segment["start_x"] <= segment["peak_x"] <= segment["end_x"]
+        assert segment["peak_y"] >= 0
+        assert segment["percentage"] >= 0
+        if index > 0:
+            previous = fraction_segments[index - 1]
+            assert abs(segment["start_x"] - previous["end_x"]) <= 0.02

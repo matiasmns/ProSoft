@@ -10,11 +10,12 @@ from scipy.signal import savgol_filter
 
 from app.schemas.studies import DensitogramPoint
 from app.schemas.studies import FractionResult
+from app.schemas.studies import FractionSegmentation
 from app.schemas.studies import StudyCreateRequest
 from app.schemas.studies import StudyRecord
 
 
-ALGORITHM_VERSION = "0.3.2-image-rebalance"
+ALGORITHM_VERSION = "0.3.3-fraction-segmentation"
 PROFILE_POINT_COUNT = 256
 FRACTION_LABELS = [
     ("ALB", "Albumina"),
@@ -47,6 +48,7 @@ class ExtractedSignal:
 @dataclass(slots=True)
 class QuantificationResult:
     fractions: list[FractionResult]
+    fraction_segments: list[FractionSegmentation]
     technical_alerts: list[str]
 
 
@@ -89,9 +91,45 @@ def build_study_record(
         created_at=datetime.now(UTC),
         algorithm_version=ALGORITHM_VERSION,
         fractions=quantification.fractions,
+        fraction_segments=quantification.fraction_segments,
         technical_alerts=technical_alerts,
         densitogram=densitogram,
     )
+
+
+def build_fraction_segments_from_densitogram(
+    densitogram: list[DensitogramPoint],
+    fractions: list[FractionResult],
+) -> list[FractionSegmentation]:
+    if len(fractions) != len(FRACTION_LABELS):
+        return []
+
+    if len(densitogram) < 2:
+        return _build_fraction_segments_with_boundaries(
+            profile_x=np.linspace(0.0, 1.0, PROFILE_POINT_COUNT),
+            profile_y=np.zeros(PROFILE_POINT_COUNT, dtype=float),
+            fractions=fractions,
+            boundaries=FALLBACK_BOUNDARIES.copy(),
+        )
+
+    profile_x = np.asarray([point.x for point in densitogram], dtype=float)
+    profile_y = np.asarray([point.y for point in densitogram], dtype=float)
+    valid_mask = np.isfinite(profile_x) & np.isfinite(profile_y)
+    profile_x = profile_x[valid_mask]
+    profile_y = profile_y[valid_mask]
+    if profile_x.size < 2:
+        return _build_fraction_segments_with_boundaries(
+            profile_x=np.linspace(0.0, 1.0, PROFILE_POINT_COUNT),
+            profile_y=np.zeros(PROFILE_POINT_COUNT, dtype=float),
+            fractions=fractions,
+            boundaries=FALLBACK_BOUNDARIES.copy(),
+        )
+
+    order = np.argsort(profile_x, kind="stable")
+    profile_x = profile_x[order]
+    profile_y = profile_y[order]
+    boundaries, _ = _find_fraction_boundaries(profile_x, profile_y)
+    return _build_fraction_segments_with_boundaries(profile_x, profile_y, fractions, boundaries)
 
 
 def _extract_signal(
@@ -466,7 +504,11 @@ def _quantify_fractions(profile_x: np.ndarray, profile_y: np.ndarray, total_prot
             )
         )
 
-    return QuantificationResult(fractions=fractions, technical_alerts=boundary_alerts)
+    return QuantificationResult(
+        fractions=fractions,
+        fraction_segments=_build_fraction_segments_with_boundaries(profile_x, profile_y, fractions, boundaries),
+        technical_alerts=boundary_alerts,
+    )
 
 
 def _find_fraction_boundaries(profile_x: np.ndarray, profile_y: np.ndarray) -> tuple[np.ndarray, list[str]]:
@@ -500,6 +542,46 @@ def _integrate_segment(profile_x: np.ndarray, profile_y: np.ndarray, left: float
         [float(np.interp(right, profile_x, profile_y))],
     ))
     return float(np.trapezoid(y_values, x_values))
+
+
+def _build_fraction_segments_with_boundaries(
+    profile_x: np.ndarray,
+    profile_y: np.ndarray,
+    fractions: list[FractionResult],
+    boundaries: np.ndarray,
+) -> list[FractionSegmentation]:
+    segments: list[FractionSegmentation] = []
+    for fraction, left, right in zip(fractions, boundaries[:-1], boundaries[1:], strict=True):
+        peak_x, peak_y = _find_segment_peak(profile_x, profile_y, float(left), float(right))
+        segments.append(
+            FractionSegmentation(
+                code=fraction.code,
+                label=fraction.label,
+                start_x=round(float(left), 4),
+                end_x=round(float(right), 4),
+                peak_x=round(peak_x, 4),
+                peak_y=round(peak_y, 4),
+                percentage=round(fraction.percentage, 2),
+            )
+        )
+    return segments
+
+
+def _find_segment_peak(
+    profile_x: np.ndarray,
+    profile_y: np.ndarray,
+    left: float,
+    right: float,
+) -> tuple[float, float]:
+    mask = (profile_x >= left) & (profile_x <= right)
+    local_x = profile_x[mask]
+    local_y = profile_y[mask]
+    if local_x.size == 0:
+        midpoint = (left + right) / 2.0
+        return midpoint, float(np.interp(midpoint, profile_x, profile_y))
+
+    peak_index = int(np.argmax(local_y))
+    return float(local_x[peak_index]), float(local_y[peak_index])
 
 
 def _locate_signal_window(axis_projection: np.ndarray) -> tuple[int, int, bool]:

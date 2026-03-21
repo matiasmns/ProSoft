@@ -55,7 +55,7 @@ No esta cerrado todavia como producto clinico final. El flujo sirve para desarro
 ### Frontend
 
 - Formulario de carga de estudio.
-- Visualizacion de densitograma.
+- Visualizacion de densitograma con segmentacion por fracciones.
 - Tabla de fracciones y alertas tecnicas.
 - Panel de calibracion por estudio.
 - Dashboard de validacion agregada.

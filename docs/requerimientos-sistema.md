@@ -253,9 +253,9 @@ El stack propuesto es adecuado para este proyecto por estas razones:
 
 - `React + TypeScript + Tailwind` permite una interfaz rápida de construir y segura en tipado para un flujo de laboratorio.
 - `FastAPI` encaja bien con servicios internos, tipado, validación y API futura para integración.
-- `NumPy + SciPy + OpenCV` es una base sólida para procesamiento de señal e imagen en un dominio científico.
+- `OpenCV + NumPy + SciPy` es una base sólida para procesamiento de señal e imagen en un dominio científico, incluyendo extracción de perfil, suavizado y segmentación inicial por fracciones.
 - `PostgreSQL` resuelve bien persistencia, consultas, historial y auditoría.
-- `Plotly` es apropiado para mostrar e incluso revisar interactivamente el densitograma.
+- `Plotly` es apropiado para mostrar e incluso revisar interactivamente el densitograma segmentado, con límites y áreas por fracción.
 - `HTML + PDF` en backend simplifica reportes estables y trazables.
 - `Docker` da reproducibilidad para desarrollo, prueba y despliegue controlado.
 

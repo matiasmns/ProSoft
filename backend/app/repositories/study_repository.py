@@ -30,6 +30,7 @@ from app.schemas.studies import ValidationInputKindSummary
 from app.schemas.studies import ValidationProfileCategorySummary
 from app.schemas.studies import ValidationStudySummary
 from app.schemas.studies import ValidationSummaryRecord
+from app.services.analysis import build_fraction_segments_from_densitogram
 
 
 FRACTION_ORDER = {"ALB": 0, "A1": 1, "A2": 2, "BET": 3, "GAM": 4}
@@ -701,6 +702,16 @@ class StudyRepository:
     def _to_schema(self, model: StudyModel) -> StudyRecord:
         fractions = sorted(model.fraction_results, key=lambda item: FRACTION_ORDER.get(item.code, 999))
         densitogram_payload = self._extract_densitogram_payload(model)
+        fraction_schemas = [
+            FractionResult(
+                code=item.code,
+                label=item.label,
+                percentage=item.percentage,
+                concentration=item.concentration,
+            )
+            for item in fractions
+        ]
+        densitogram = [DensitogramPoint.model_validate(item) for item in densitogram_payload]
         return StudyRecord(
             id=model.id,
             patient_name=model.sample.patient.full_name,
@@ -715,17 +726,10 @@ class StudyRepository:
             status=model.status,
             created_at=model.created_at.astimezone(UTC),
             algorithm_version=model.algorithm_version,
-            fractions=[
-                FractionResult(
-                    code=item.code,
-                    label=item.label,
-                    percentage=item.percentage,
-                    concentration=item.concentration,
-                )
-                for item in fractions
-            ],
+            fractions=fraction_schemas,
+            fraction_segments=build_fraction_segments_from_densitogram(densitogram, fraction_schemas),
             technical_alerts=list(model.technical_alerts),
-            densitogram=[DensitogramPoint.model_validate(item) for item in densitogram_payload],
+            densitogram=densitogram,
             calibration=self._build_calibration_schema(model),
         )
 

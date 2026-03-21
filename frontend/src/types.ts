@@ -14,6 +14,16 @@ export type FractionResult = {
   concentration: number;
 };
 
+export type FractionSegment = {
+  code: FractionCode;
+  label: string;
+  start_x: number;
+  end_x: number;
+  peak_x: number;
+  peak_y: number;
+  percentage: number;
+};
+
 export type FractionReference = {
   code: FractionCode;
   percentage: number;
@@ -139,6 +149,7 @@ export type StudyRecord = {
   created_at: string;
   algorithm_version: string;
   fractions: FractionResult[];
+  fraction_segments: FractionSegment[];
   technical_alerts: string[];
   densitogram: DensitogramPoint[];
   calibration: StudyCalibrationRecord | null;
