@@ -3,6 +3,9 @@ from fastapi.testclient import TestClient
 import numpy as np
 
 
+ALGORITHM_VERSION = "0.3.2-image-rebalance"
+
+
 def test_create_study_from_curve_extracts_real_profile(client: TestClient) -> None:
     response = client.post(
         "/api/v1/studies/analyze",
@@ -23,7 +26,7 @@ def test_create_study_from_curve_extracts_real_profile(client: TestClient) -> No
     payload = response.json()
     assert payload["patient_name"] == "Paciente Curva"
     assert payload["source_filename"] == "curva.csv"
-    assert payload["algorithm_version"] == "0.3.0-signal-extraction"
+    assert payload["algorithm_version"] == ALGORITHM_VERSION
     assert len(payload["densitogram"]) == 256
     assert round(sum(fraction["percentage"] for fraction in payload["fractions"]), 2) == 100.0
     assert payload["fractions"][0]["percentage"] > payload["fractions"][1]["percentage"]
@@ -50,11 +53,123 @@ def test_create_study_from_image_extracts_real_profile(client: TestClient) -> No
     payload = response.json()
     assert payload["patient_name"] == "Paciente Imagen"
     assert payload["source_filename"] == "electroforesis.png"
-    assert payload["algorithm_version"] == "0.3.0-signal-extraction"
+    assert payload["algorithm_version"] == ALGORITHM_VERSION
     assert len(payload["densitogram"]) == 256
     assert round(sum(fraction["percentage"] for fraction in payload["fractions"]), 2) == 100.0
     assert payload["fractions"][0]["percentage"] > payload["fractions"][1]["percentage"]
     assert any("imagen" in alert.lower() for alert in payload["technical_alerts"])
+
+
+def test_save_and_get_study_calibration(client: TestClient) -> None:
+    create_response = _create_curve_study(
+        client,
+        patient_name="Paciente Calibracion",
+        patient_id="CAL-001",
+        sample_code="CAL-M-001",
+    )
+    study = create_response.json()
+
+    calibration_response = client.post(
+        f"/api/v1/studies/{study['id']}/calibration",
+        json={
+            "actor": "test-suite",
+            "notes": "Referencia inicial del operador.",
+            "case_label": "VAL-CAL-001",
+            "reference_method": "manual_expert",
+            "profile_category": "normal",
+            "fractions": [
+                {
+                    "code": fraction["code"],
+                    "percentage": fraction["percentage"],
+                    "concentration": fraction["concentration"],
+                }
+                for fraction in study["fractions"]
+            ],
+        },
+    )
+
+    assert calibration_response.status_code == 200
+    calibration = calibration_response.json()
+    assert calibration["calibrated_by"] == "test-suite"
+    assert calibration["summary"]["mean_absolute_percentage_error"] == 0.0
+    assert calibration["summary"]["max_absolute_percentage_error"] == 0.0
+    assert calibration["summary"]["within_two_percentage_points"] == 5
+    assert calibration["case_label"] == "VAL-CAL-001"
+    assert calibration["reference_method"] == "manual_expert"
+    assert calibration["profile_category"] == "normal"
+
+    get_calibration_response = client.get(f"/api/v1/studies/{study['id']}/calibration")
+    assert get_calibration_response.status_code == 200
+    assert get_calibration_response.json()["summary"]["reference_total_percentage"] == 100.0
+
+    get_study_response = client.get(f"/api/v1/studies/{study['id']}")
+    assert get_study_response.status_code == 200
+    assert get_study_response.json()["calibration"] is not None
+
+    audit_response = client.get(f"/api/v1/studies/{study['id']}/audit")
+    assert audit_response.status_code == 200
+    audit_actions = [event["action"] for event in audit_response.json()]
+    assert "study.calibration_created" in audit_actions
+
+
+def test_validation_summary_aggregates_calibrated_studies(client: TestClient) -> None:
+    calibrated_response = _create_curve_study(
+        client,
+        patient_name="Paciente Resumen",
+        patient_id="SUM-001",
+        sample_code="SUM-M-001",
+    )
+    calibrated_study = calibrated_response.json()
+
+    calibration_response = client.post(
+        f"/api/v1/studies/{calibrated_study['id']}/calibration",
+        json={
+            "actor": "test-suite",
+            "notes": "Validacion para resumen.",
+            "case_label": "VAL-SUM-001",
+            "reference_method": "manual_expert",
+            "profile_category": "monoclonal",
+            "fractions": [
+                {
+                    "code": fraction["code"],
+                    "percentage": fraction["percentage"],
+                    "concentration": fraction["concentration"],
+                }
+                for fraction in calibrated_study["fractions"]
+            ],
+        },
+    )
+    assert calibration_response.status_code == 200
+
+    uncalibrated_response = client.post(
+        "/api/v1/studies/analyze",
+        data={
+            "patient_name": "Paciente Sin Calibrar",
+            "patient_id": "SUM-IMG-001",
+            "sample_code": "SUM-IMG-001",
+            "total_proteins": "7.6",
+            "input_kind": "image",
+            "audit_actor": "test-suite",
+        },
+        files={
+            "source_file": ("electroforesis.png", _build_image_payload(), "image/png"),
+        },
+    )
+    assert uncalibrated_response.status_code == 201
+
+    summary_response = client.get("/api/v1/studies/validation/summary")
+    assert summary_response.status_code == 200
+    summary = summary_response.json()
+    assert summary["total_studies"] == 2
+    assert summary["calibrated_studies"] == 1
+    assert summary["mean_absolute_percentage_error"] == 0.0
+    assert summary["fully_within_two_percentage_points"] == 1
+    assert len(summary["by_fraction"]) == 5
+    assert any(item["input_kind"] == "curve" and item["calibrated_studies"] == 1 for item in summary["by_input_kind"])
+    assert any(item["input_kind"] == "image" and item["calibrated_studies"] == 0 for item in summary["by_input_kind"])
+    assert any(item["profile_category"] == "monoclonal" and item["calibrated_studies"] == 1 for item in summary["by_profile_category"])
+    assert summary["recent_calibrations"][0]["study_id"] == calibrated_study["id"]
+    assert summary["recent_calibrations"][0]["profile_category"] == "monoclonal"
 
 
 def test_invalid_curve_returns_validation_error(client: TestClient) -> None:
@@ -75,6 +190,25 @@ def test_invalid_curve_returns_validation_error(client: TestClient) -> None:
 
     assert response.status_code == 422
     assert "No se pudieron extraer puntos numericos validos" in response.json()["detail"]
+
+
+def _create_curve_study(client: TestClient, *, patient_name: str, patient_id: str, sample_code: str):
+    response = client.post(
+        "/api/v1/studies/analyze",
+        data={
+            "patient_name": patient_name,
+            "patient_id": patient_id,
+            "sample_code": sample_code,
+            "total_proteins": "7.4",
+            "input_kind": "curve",
+            "audit_actor": "test-suite",
+        },
+        files={
+            "source_file": ("curva.csv", _build_curve_payload(), "text/csv"),
+        },
+    )
+    assert response.status_code == 201
+    return response
 
 
 def _build_curve_payload() -> bytes:

@@ -24,6 +24,10 @@ class StudyModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     algorithm_version: Mapped[str] = mapped_column(String(64), nullable=False)
     technical_alerts: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    calibration_payload: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    calibrated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    calibrated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    calibration_notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
 
     sample = relationship("SampleModel", back_populates="studies")
     fraction_results = relationship(

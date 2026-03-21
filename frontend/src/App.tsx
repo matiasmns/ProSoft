@@ -2,21 +2,33 @@ import { useEffect, useState } from "react";
 
 import { StudyCard } from "./components/StudyCard";
 import { StudyForm } from "./components/StudyForm";
-import { createStudy, fetchHealth, fetchStudies } from "./lib/api";
-import type { StudyCreateInput, StudyRecord } from "./types";
+import { ValidationSummaryPanel } from "./components/ValidationSummaryPanel";
+import { createStudy, fetchHealth, fetchStudies, fetchValidationSummary } from "./lib/api";
+import type {
+  StudyCalibrationRecord,
+  StudyCreateInput,
+  StudyRecord,
+  ValidationSummaryRecord,
+} from "./types";
 
 function App() {
   const [health, setHealth] = useState<string>("checking");
   const [studies, setStudies] = useState<StudyRecord[]>([]);
+  const [validationSummary, setValidationSummary] = useState<ValidationSummaryRecord | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function loadInitialState() {
       try {
-        const [healthResponse, studyResponse] = await Promise.all([fetchHealth(), fetchStudies()]);
+        const [healthResponse, studyResponse, validationResponse] = await Promise.all([
+          fetchHealth(),
+          fetchStudies(),
+          fetchValidationSummary(),
+        ]);
         setHealth(healthResponse.status);
         setStudies(studyResponse);
+        setValidationSummary(validationResponse);
       } catch (loadError) {
         setHealth("error");
         setError(loadError instanceof Error ? loadError.message : "Error inesperado.");
@@ -26,6 +38,15 @@ function App() {
     void loadInitialState();
   }, []);
 
+  async function refreshValidationSummary() {
+    try {
+      const summary = await fetchValidationSummary();
+      setValidationSummary(summary);
+    } catch {
+      return;
+    }
+  }
+
   async function handleCreateStudy(payload: StudyCreateInput) {
     setError(null);
     setIsSubmitting(true);
@@ -33,6 +54,7 @@ function App() {
     try {
       const study = await createStudy(payload);
       setStudies((current) => [study, ...current]);
+      await refreshValidationSummary();
     } catch (submitError) {
       const message = submitError instanceof Error ? submitError.message : "Error inesperado.";
       setError(message);
@@ -42,6 +64,13 @@ function App() {
     }
   }
 
+  async function handleCalibrationSaved(studyId: string, calibration: StudyCalibrationRecord) {
+    setStudies((current) =>
+      current.map((study) => (study.id === studyId ? { ...study, calibration } : study)),
+    );
+    await refreshValidationSummary();
+  }
+
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-8 px-5 py-8 md:px-8 lg:px-10">
       <section className="overflow-hidden rounded-[36px] bg-card shadow-glow">
@@ -49,11 +78,11 @@ function App() {
           <div>
             <p className="text-sm uppercase tracking-[0.32em] text-title-h1">ProSoft</p>
             <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-tight text-title-h1 md:text-6xl">
-              Flujo operativo con lectura real de imagen y curva, auditoria y persistencia en PostgreSQL.
+              Flujo operativo con lectura real, calibracion por referencia y trazabilidad completa.
             </h1>
             <p className="mt-5 max-w-2xl text-base text-input-text md:text-lg">
-              Este corte ya extrae un perfil densitometrico real desde el archivo cargado, lo suaviza, delimita fracciones
-              y conserva el resultado junto con sus artefactos para seguir iterando el pipeline clinico.
+              Este corte ya extrae perfiles reales desde imagen o curva, conserva artefactos, guarda referencia experta,
+              calcula desvio por fraccion y resume el desempeno agregado del algoritmo a medida que se cargan casos reales.
             </p>
           </div>
           <div className="grid gap-4 rounded-[28px] bg-input-bg p-6 shadow-glow">
@@ -65,13 +94,18 @@ function App() {
               <span className="text-sm text-input-text">Estudios cargados</span>
               <span className="font-semibold text-title-h2">{studies.length}</span>
             </div>
+            <div className="flex items-center justify-between rounded-2xl border border-input-border bg-input-bg px-4 py-3">
+              <span className="text-sm text-input-text">Con calibracion</span>
+              <span className="font-semibold text-title-h2">{validationSummary?.calibrated_studies ?? studies.filter((study) => study.calibration !== null).length}</span>
+            </div>
             <div className="rounded-2xl border border-input-border bg-input-bg px-4 py-3 text-sm text-input-text">
-              El backend ya interpreta imagenes y curvas reales, genera un densitograma procesado y mantiene trazabilidad
-              completa de archivo fuente, auditoria y resultados cuantificados.
+              La app ya permite comparar resultado del algoritmo contra referencia experta por estudio y consolidar metricas de validacion en lote.
             </div>
           </div>
         </div>
       </section>
+
+      <ValidationSummaryPanel summary={validationSummary} />
 
       <section className="rounded-[32px] bg-card p-6 shadow-glow md:p-8">
         <div className="mb-6 flex items-center justify-between gap-4">
@@ -92,7 +126,7 @@ function App() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <p className="text-sm uppercase tracking-[0.28em] text-title-h1">Estudios</p>
-            <h2 className="mt-2 text-2xl font-semibold text-title-h2">Resultados generados</h2>
+            <h2 className="mt-2 text-2xl font-semibold text-title-h2">Resultados y calibracion</h2>
           </div>
         </div>
 
@@ -101,7 +135,9 @@ function App() {
             Todavia no hay estudios. Crea el primero desde el formulario superior.
           </div>
         ) : (
-          studies.map((study) => <StudyCard key={study.id} study={study} />)
+          studies.map((study) => (
+            <StudyCard key={study.id} study={study} onCalibrationSaved={handleCalibrationSaved} />
+          ))
         )}
       </section>
     </main>

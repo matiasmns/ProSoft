@@ -9,8 +9,11 @@ from app.repositories.study_repository import StudyRepository
 from app.repositories.study_repository import get_study_repository
 from app.schemas.studies import AuditEventRecord
 from app.schemas.studies import InputKind
+from app.schemas.studies import StudyCalibrationRecord
+from app.schemas.studies import StudyCalibrationUpsertRequest
 from app.schemas.studies import StudyCreateRequest
 from app.schemas.studies import StudyRecord
+from app.schemas.studies import ValidationSummaryRecord
 from app.services.analysis import AnalysisInputError
 from app.services.analysis import build_study_record
 from app.services.artifact_storage import ArtifactStorageService
@@ -26,6 +29,13 @@ def list_studies(
     return repository.list_all()
 
 
+@router.get("/validation/summary", response_model=ValidationSummaryRecord)
+def get_validation_summary(
+    repository: StudyRepository = Depends(get_study_repository),
+) -> ValidationSummaryRecord:
+    return repository.get_validation_summary()
+
+
 @router.get("/{study_id}/audit", response_model=list[AuditEventRecord])
 def get_study_audit(
     study_id: str,
@@ -38,6 +48,42 @@ def get_study_audit(
             detail="Study not found",
         )
     return repository.list_audit_events(study_id)
+
+
+@router.get("/{study_id}/calibration", response_model=StudyCalibrationRecord)
+def get_study_calibration(
+    study_id: str,
+    repository: StudyRepository = Depends(get_study_repository),
+) -> StudyCalibrationRecord:
+    study = repository.get(study_id)
+    if study is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Study not found",
+        )
+
+    calibration = repository.get_calibration(study_id)
+    if calibration is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Calibration not found",
+        )
+    return calibration
+
+
+@router.post("/{study_id}/calibration", response_model=StudyCalibrationRecord)
+def save_study_calibration(
+    study_id: str,
+    payload: StudyCalibrationUpsertRequest,
+    repository: StudyRepository = Depends(get_study_repository),
+) -> StudyCalibrationRecord:
+    calibration = repository.save_calibration(study_id, payload)
+    if calibration is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Study not found",
+        )
+    return calibration
 
 
 @router.get("/{study_id}", response_model=StudyRecord)

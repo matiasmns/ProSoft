@@ -1,11 +1,13 @@
 import { DensitogramChart } from "./DensitogramChart";
-import type { StudyRecord } from "../types";
+import { StudyCalibrationPanel } from "./StudyCalibrationPanel";
+import type { StudyCalibrationRecord, StudyRecord } from "../types";
 
 type Props = {
   study: StudyRecord;
+  onCalibrationSaved: (studyId: string, calibration: StudyCalibrationRecord) => void | Promise<void>;
 };
 
-export function StudyCard({ study }: Props) {
+export function StudyCard({ study, onCalibrationSaved }: Props) {
   return (
     <article className="overflow-hidden rounded-[28px] bg-card shadow-glow">
       <div className="grid gap-8 p-6 xl:grid-cols-[1.2fr_0.8fr]">
@@ -15,6 +17,9 @@ export function StudyCard({ study }: Props) {
               {study.status.replace("_", " ")}
             </span>
             <span className="text-sm text-input-text">{study.created_at}</span>
+            <span className="rounded-full border border-input-border bg-input-bg px-3 py-1 text-xs uppercase tracking-[0.22em] text-input-text">
+              {study.algorithm_version}
+            </span>
           </div>
           <div>
             <h3 className="text-2xl font-semibold text-title-h2">{study.patient_name}</h3>
@@ -29,6 +34,7 @@ export function StudyCard({ study }: Props) {
           <div className="h-[320px] rounded-[24px] border border-input-border bg-input-bg p-3">
             <DensitogramChart data={study.densitogram} />
           </div>
+          <StudyCalibrationPanel study={study} onCalibrationSaved={onCalibrationSaved} />
         </div>
 
         <div className="space-y-6">

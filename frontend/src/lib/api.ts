@@ -1,4 +1,11 @@
-import type { AuditEventRecord, StudyCreateInput, StudyRecord } from "../types";
+import type {
+  AuditEventRecord,
+  StudyCalibrationInput,
+  StudyCalibrationRecord,
+  StudyCreateInput,
+  StudyRecord,
+  ValidationSummaryRecord,
+} from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
@@ -18,11 +25,38 @@ export async function fetchStudies(): Promise<StudyRecord[]> {
   return response.json();
 }
 
+export async function fetchValidationSummary(): Promise<ValidationSummaryRecord> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/studies/validation/summary`);
+  if (!response.ok) {
+    throw new Error("No se pudo cargar el resumen de validacion.");
+  }
+  return response.json();
+}
+
 export async function fetchStudyAudit(studyId: string): Promise<AuditEventRecord[]> {
   const response = await fetch(`${API_BASE_URL}/api/v1/studies/${studyId}/audit`);
   if (!response.ok) {
     throw new Error("No se pudo cargar la auditoria del estudio.");
   }
+  return response.json();
+}
+
+export async function saveStudyCalibration(
+  studyId: string,
+  payload: StudyCalibrationInput,
+): Promise<StudyCalibrationRecord> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/studies/${studyId}/calibration`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(await buildErrorMessage(response, "No se pudo guardar la calibracion."));
+  }
+
   return response.json();
 }
 

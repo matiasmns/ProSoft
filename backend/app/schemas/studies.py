@@ -1,11 +1,21 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 InputKind = Literal["image", "curve"]
 StudyStatus = Literal["processed", "review_required"]
+FractionCode = Literal["ALB", "A1", "A2", "BET", "GAM"]
+ProfileCategory = Literal[
+    "normal",
+    "monoclonal",
+    "polyclonal",
+    "hypogammaglobulinemia",
+    "inflammatory",
+    "other",
+]
+EXPECTED_FRACTION_CODES = ("ALB", "A1", "A2", "BET", "GAM")
 
 
 class StudyCreateRequest(BaseModel):
@@ -32,10 +42,125 @@ class StudyArtifactCreate(BaseModel):
 
 
 class FractionResult(BaseModel):
-    code: str
+    code: FractionCode
     label: str
     percentage: float
     concentration: float
+
+
+class FractionReference(BaseModel):
+    code: FractionCode
+    percentage: float = Field(ge=0, le=100)
+    concentration: float | None = Field(default=None, ge=0)
+
+
+class CalibrationComparison(BaseModel):
+    code: FractionCode
+    label: str
+    algorithm_percentage: float
+    reference_percentage: float
+    delta_percentage: float
+    algorithm_concentration: float
+    reference_concentration: float
+    delta_concentration: float
+
+
+class CalibrationSummary(BaseModel):
+    mean_absolute_percentage_error: float
+    max_absolute_percentage_error: float
+    mean_absolute_concentration_error: float
+    within_two_percentage_points: int
+    within_five_percentage_points: int
+    reference_total_percentage: float
+
+
+class StudyCalibrationUpsertRequest(BaseModel):
+    actor: str = Field(default="system", min_length=1, max_length=120)
+    notes: str | None = Field(default=None, max_length=1000)
+    case_label: str | None = Field(default=None, max_length=120)
+    reference_method: str | None = Field(default=None, max_length=120)
+    profile_category: ProfileCategory | None = None
+    fractions: list[FractionReference] = Field(min_length=5, max_length=5)
+
+    @model_validator(mode="after")
+    def validate_reference(self) -> "StudyCalibrationUpsertRequest":
+        codes = [fraction.code for fraction in self.fractions]
+        if sorted(codes) != sorted(EXPECTED_FRACTION_CODES):
+            raise ValueError("Calibration fractions must include ALB, A1, A2, BET and GAM exactly once.")
+
+        total_percentage = sum(fraction.percentage for fraction in self.fractions)
+        if not 99.0 <= total_percentage <= 101.0:
+            raise ValueError("Calibration percentages must sum approximately 100.")
+        return self
+
+
+class StudyCalibrationRecord(BaseModel):
+    calibrated_at: datetime
+    calibrated_by: str
+    notes: str | None = None
+    case_label: str | None = None
+    reference_method: str | None = None
+    profile_category: ProfileCategory | None = None
+    fractions: list[FractionReference]
+    comparisons: list[CalibrationComparison]
+    summary: CalibrationSummary
+
+
+class ValidationInputKindSummary(BaseModel):
+    input_kind: InputKind
+    calibrated_studies: int
+    mean_absolute_percentage_error: float
+    max_absolute_percentage_error: float
+    mean_absolute_concentration_error: float
+
+
+class ValidationProfileCategorySummary(BaseModel):
+    profile_category: str
+    calibrated_studies: int
+    mean_absolute_percentage_error: float
+    max_absolute_percentage_error: float
+    mean_absolute_concentration_error: float
+
+
+class ValidationFractionSummary(BaseModel):
+    code: FractionCode
+    label: str
+    calibrated_studies: int
+    mean_absolute_percentage_error: float
+    max_absolute_percentage_error: float
+    mean_absolute_concentration_error: float
+    within_two_percentage_points: int
+    within_five_percentage_points: int
+
+
+class ValidationStudySummary(BaseModel):
+    study_id: str
+    patient_name: str
+    patient_id: str
+    sample_code: str
+    input_kind: InputKind
+    algorithm_version: str
+    calibrated_at: datetime
+    calibrated_by: str
+    case_label: str | None = None
+    reference_method: str | None = None
+    profile_category: ProfileCategory | None = None
+    mean_absolute_percentage_error: float
+    max_absolute_percentage_error: float
+
+
+class ValidationSummaryRecord(BaseModel):
+    total_studies: int
+    calibrated_studies: int
+    mean_absolute_percentage_error: float
+    max_absolute_percentage_error: float
+    mean_absolute_concentration_error: float
+    fully_within_two_percentage_points: int
+    fully_within_five_percentage_points: int
+    by_input_kind: list[ValidationInputKindSummary]
+    by_profile_category: list[ValidationProfileCategorySummary]
+    by_fraction: list[ValidationFractionSummary]
+    recent_calibrations: list[ValidationStudySummary]
 
 
 class DensitogramPoint(BaseModel):
@@ -60,6 +185,7 @@ class StudyRecord(BaseModel):
     fractions: list[FractionResult]
     technical_alerts: list[str]
     densitogram: list[DensitogramPoint]
+    calibration: StudyCalibrationRecord | None = None
 
 
 class AuditEventRecord(BaseModel):

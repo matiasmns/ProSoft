@@ -6,8 +6,6 @@ from uuid import uuid4
 
 import cv2
 import numpy as np
-from scipy.ndimage import maximum_filter1d
-from scipy.ndimage import minimum_filter1d
 from scipy.signal import savgol_filter
 
 from app.schemas.studies import DensitogramPoint
@@ -16,7 +14,7 @@ from app.schemas.studies import StudyCreateRequest
 from app.schemas.studies import StudyRecord
 
 
-ALGORITHM_VERSION = "0.3.0-signal-extraction"
+ALGORITHM_VERSION = "0.3.2-image-rebalance"
 PROFILE_POINT_COUNT = 256
 FRACTION_LABELS = [
     ("ALB", "Albumina"),
@@ -58,7 +56,7 @@ def build_study_record(
     source_content_type: str | None,
 ) -> StudyRecord:
     extracted = _extract_signal(payload.input_kind, file_bytes, source_content_type)
-    profile_x, profile_y, profile_alerts = _prepare_profile(extracted.x, extracted.y)
+    profile_x, profile_y, profile_alerts = _prepare_profile(extracted.x, extracted.y, payload.input_kind)
     quantification = _quantify_fractions(profile_x, profile_y, payload.total_proteins)
 
     technical_alerts: list[str] = [
@@ -116,10 +114,34 @@ def _extract_signal_from_image(file_bytes: bytes, source_content_type: str | Non
     if min(height, width) < 24:
         raise AnalysisInputError("La imagen cargada es demasiado pequena para extraer un perfil util.")
 
-    blurred = cv2.GaussianBlur(image, (5, 5), 0)
-    inverted = 255.0 - blurred.astype(np.float64)
-    _, thresholded = cv2.threshold(blurred, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    signal_matrix = ((inverted / 255.0) * 0.35) + ((thresholded.astype(np.float64) / 255.0) * 0.65)
+    blurred = cv2.GaussianBlur(image, (5, 5), 0).astype(np.float64)
+    background_level = max(float(np.quantile(blurred, 0.98)), 1.0)
+
+    linear_signal = np.clip(background_level - blurred, 0.0, None)
+    if float(linear_signal.max()) <= 0:
+        raise AnalysisInputError("La imagen cargada no contiene contraste suficiente para extraer un perfil.")
+    linear_signal = linear_signal / float(linear_signal.max())
+
+    optical_signal = np.clip(np.log1p(background_level) - np.log1p(blurred), 0.0, None)
+    if float(optical_signal.max()) > 0:
+        optical_signal = optical_signal / float(optical_signal.max())
+
+    signal_matrix = (linear_signal * 0.75) + (optical_signal * 0.25)
+    signal_matrix = np.clip(signal_matrix - np.quantile(signal_matrix, 0.03), 0.0, None)
+    if float(signal_matrix.max()) <= 0:
+        raise AnalysisInputError("La imagen cargada no contiene contraste suficiente para extraer un perfil.")
+    signal_matrix = signal_matrix / float(signal_matrix.max())
+
+    activity_threshold = max(
+        float(np.quantile(signal_matrix, 0.80)),
+        float(signal_matrix.mean() + (signal_matrix.std() * 0.45)),
+        0.015,
+    )
+    activity_mask = signal_matrix >= activity_threshold
+    minimum_active_pixels = max(32, int(signal_matrix.size * 0.004))
+    if int(activity_mask.sum()) < minimum_active_pixels:
+        relaxed_threshold = max(float(np.quantile(signal_matrix, 0.68)), 0.008)
+        activity_mask = signal_matrix >= relaxed_threshold
 
     projection_x = signal_matrix.sum(axis=0)
     projection_y = signal_matrix.sum(axis=1)
@@ -132,21 +154,52 @@ def _extract_signal_from_image(file_bytes: bytes, source_content_type: str | Non
     else:
         use_horizontal = x_score >= y_score
 
-    raw_profile = projection_x if use_horizontal else projection_y
     orientation = "horizontal" if use_horizontal else "vertical"
-    trimmed_profile, was_trimmed = _trim_profile(raw_profile)
+    if use_horizontal:
+        lane_start, lane_end, lane_trimmed = _locate_signal_window(activity_mask.sum(axis=1).astype(float))
+        lane_signal = signal_matrix[lane_start:lane_end, :]
+        lane_mask = activity_mask[lane_start:lane_end, :]
+        raw_profile = _collapse_lane_signal(lane_signal, lane_mask, collapse_axis=0)
+    else:
+        lane_start, lane_end, lane_trimmed = _locate_signal_window(activity_mask.sum(axis=0).astype(float))
+        lane_signal = signal_matrix[:, lane_start:lane_end]
+        lane_mask = activity_mask[:, lane_start:lane_end]
+        raw_profile = _collapse_lane_signal(lane_signal, lane_mask, collapse_axis=1)
 
+    trimmed_profile, profile_trimmed = _trim_profile(raw_profile)
     technical_alerts = [
         f"Perfil derivado de imagen cargada ({source_content_type or 'content-type no informado'}).",
         f"Perfil extraido desde imagen {width}x{height} px con proyeccion {orientation}.",
+        "La imagen fue convertida a una senal hibrida de intensidad invertida y densidad optica relativa.",
     ]
-    if was_trimmed:
-        technical_alerts.append("La imagen fue recortada automaticamente sobre la region con mayor senal.")
+    if lane_trimmed:
+        technical_alerts.append("Se aislo automaticamente el carril con mayor senal dentro de la imagen.")
+    if profile_trimmed:
+        technical_alerts.append("El perfil de imagen fue recortado automaticamente sobre la zona util del trazado.")
     if min(height, width) < 96:
         technical_alerts.append("La imagen tiene baja resolucion; verificar calidad de adquisicion.")
 
     x_values = np.arange(trimmed_profile.size, dtype=float)
     return ExtractedSignal(x=x_values, y=trimmed_profile, technical_alerts=technical_alerts)
+
+
+def _collapse_lane_signal(
+    lane_signal: np.ndarray,
+    lane_mask: np.ndarray,
+    collapse_axis: int,
+) -> np.ndarray:
+    if lane_signal.size == 0:
+        raise AnalysisInputError("No se pudo aislar un carril valido dentro de la imagen cargada.")
+
+    profile = lane_signal.mean(axis=collapse_axis)
+    mask_counts = lane_mask.sum(axis=collapse_axis)
+    if np.any(mask_counts > 0):
+        emphasized = (lane_signal * lane_mask.astype(np.float64)).sum(axis=collapse_axis) / np.maximum(mask_counts, 1)
+        profile = (profile * 0.65) + (emphasized * 0.35)
+
+    if float(np.max(profile)) <= 0:
+        raise AnalysisInputError("No se detecto senal util dentro del carril extraido.")
+    return np.asarray(profile, dtype=float)
 
 
 def _extract_signal_from_curve(file_bytes: bytes, source_content_type: str | None) -> ExtractedSignal:
@@ -187,15 +240,12 @@ def _parse_curve_json(text: str) -> tuple[np.ndarray, np.ndarray]:
         if isinstance(payload.get("points"), list):
             payload = payload["points"]
         elif isinstance(payload.get("x"), list) and isinstance(payload.get("y"), list):
-            x_values = np.asarray(payload["x"], dtype=float)
-            y_values = np.asarray(payload["y"], dtype=float)
-            return x_values, y_values
+            return np.asarray(payload["x"], dtype=float), np.asarray(payload["y"], dtype=float)
 
     if isinstance(payload, list) and payload:
         if all(isinstance(item, (int, float)) for item in payload):
             y_values = np.asarray(payload, dtype=float)
-            x_values = np.arange(y_values.size, dtype=float)
-            return x_values, y_values
+            return np.arange(y_values.size, dtype=float), y_values
         if all(isinstance(item, dict) for item in payload):
             x_raw: list[float] = []
             y_raw: list[float] = []
@@ -232,8 +282,7 @@ def _parse_curve_text(text: str) -> tuple[np.ndarray, np.ndarray, str]:
 
     if len(single_values) >= 8:
         y_values = np.asarray(single_values, dtype=float)
-        x_values = np.arange(y_values.size, dtype=float)
-        return x_values, y_values, "Curva interpretada como serie simple de intensidades."
+        return np.arange(y_values.size, dtype=float), y_values, "Curva interpretada como serie simple de intensidades."
 
     regex_pairs: list[tuple[float, float]] = []
     regex_singles: list[float] = []
@@ -251,8 +300,7 @@ def _parse_curve_text(text: str) -> tuple[np.ndarray, np.ndarray, str]:
 
     if len(regex_singles) >= 8:
         y_values = np.asarray(regex_singles, dtype=float)
-        x_values = np.arange(y_values.size, dtype=float)
-        return x_values, y_values, "Curva interpretada a partir de una serie numerica detectada."
+        return np.arange(y_values.size, dtype=float), y_values, "Curva interpretada a partir de una serie numerica detectada."
 
     raise AnalysisInputError("No se pudieron extraer puntos numericos validos desde la curva cargada.")
 
@@ -299,7 +347,11 @@ def _extract_numeric_values(line: str) -> list[float]:
     return values
 
 
-def _prepare_profile(x_values: np.ndarray, y_values: np.ndarray) -> tuple[np.ndarray, np.ndarray, list[str]]:
+def _prepare_profile(
+    x_values: np.ndarray,
+    y_values: np.ndarray,
+    input_kind: str,
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
     technical_alerts: list[str] = []
 
     x = np.asarray(x_values, dtype=float)
@@ -336,16 +388,13 @@ def _prepare_profile(x_values: np.ndarray, y_values: np.ndarray) -> tuple[np.nda
     resampled_x = np.linspace(0.0, 1.0, PROFILE_POINT_COUNT)
     resampled_y = np.interp(resampled_x, x, y)
 
-    baseline_window = min(61, PROFILE_POINT_COUNT - 1)
-    if baseline_window % 2 == 0:
-        baseline_window -= 1
-    baseline = maximum_filter1d(
-        minimum_filter1d(resampled_y, size=baseline_window, mode="nearest"),
-        size=baseline_window,
-        mode="nearest",
-    )
-    resampled_y = np.clip(resampled_y - baseline, 0.0, None)
-    technical_alerts.append("Se aplico correccion de linea de base al perfil extraido.")
+    if input_kind == "image":
+        baseline = _estimate_image_baseline(resampled_y)
+        resampled_y = np.clip(resampled_y - baseline, 0.0, None)
+        technical_alerts.append("Se aplico correccion de linea de base moderada al perfil de imagen.")
+    else:
+        resampled_y = np.clip(resampled_y - np.percentile(resampled_y, 2), 0.0, None)
+        technical_alerts.append("Se aplico correccion de linea de base al perfil de curva.")
 
     if resampled_y.max() <= 0:
         raise AnalysisInputError("No se detecto una amplitud util despues de corregir la linea de base.")
@@ -361,7 +410,7 @@ def _prepare_profile(x_values: np.ndarray, y_values: np.ndarray) -> tuple[np.nda
     if resampled_y.max() <= 0:
         raise AnalysisInputError("El suavizado elimino la senal util del perfil; revisar el archivo de entrada.")
 
-    if int(np.argmax(resampled_y)) > PROFILE_POINT_COUNT // 2:
+    if _orientation_score(resampled_y[::-1]) > _orientation_score(resampled_y):
         resampled_y = resampled_y[::-1]
         technical_alerts.append("Se invirtio la orientacion del perfil para alinear la albumina al inicio del trazado.")
 
@@ -371,6 +420,25 @@ def _prepare_profile(x_values: np.ndarray, y_values: np.ndarray) -> tuple[np.nda
         technical_alerts.append("El perfil tiene bajo contraste; puede requerir correccion manual.")
 
     return resampled_x, resampled_y, technical_alerts
+
+
+def _estimate_image_baseline(profile: np.ndarray) -> np.ndarray:
+    global_floor = float(np.quantile(profile, 0.05))
+    edge_window = max(8, profile.size // 20)
+    left_floor = min(float(np.quantile(profile[:edge_window], 0.10)), global_floor * 1.15)
+    right_floor = min(float(np.quantile(profile[-edge_window:], 0.10)), global_floor * 1.15)
+    baseline = np.linspace(left_floor, right_floor, profile.size)
+    return np.clip(baseline, 0.0, global_floor * 1.2)
+
+
+def _orientation_score(profile_y: np.ndarray) -> float:
+    early_window = max(8, PROFILE_POINT_COUNT // 4)
+    late_window = max(8, PROFILE_POINT_COUNT // 4)
+    early_area = float(profile_y[:early_window].sum())
+    late_area = float(profile_y[-late_window:].sum())
+    early_peak = float(profile_y[: PROFILE_POINT_COUNT // 3].max())
+    late_peak = float(profile_y[-(PROFILE_POINT_COUNT // 3) :].max())
+    return (early_area * 0.7) + (early_peak * 0.6) - (late_area * 0.35) - (late_peak * 0.25)
 
 
 def _quantify_fractions(profile_x: np.ndarray, profile_y: np.ndarray, total_proteins: float) -> QuantificationResult:
@@ -434,11 +502,27 @@ def _integrate_segment(profile_x: np.ndarray, profile_y: np.ndarray, left: float
     return float(np.trapezoid(y_values, x_values))
 
 
+def _locate_signal_window(axis_projection: np.ndarray) -> tuple[int, int, bool]:
+    if axis_projection.size < 8 or float(axis_projection.max()) <= 0:
+        raise AnalysisInputError("No se pudo localizar una region activa en la imagen cargada.")
+
+    threshold = max(float(axis_projection.max()) * 0.25, float(axis_projection.mean()))
+    active_indices = np.flatnonzero(axis_projection >= threshold)
+    if active_indices.size < 4:
+        return 0, axis_projection.size, False
+
+    margin = max(1, int(axis_projection.size * 0.02))
+    start = max(0, int(active_indices[0]) - margin)
+    end = min(axis_projection.size, int(active_indices[-1]) + margin + 1)
+    was_trimmed = start > 0 or end < axis_projection.size
+    return start, end, was_trimmed
+
+
 def _trim_profile(raw_profile: np.ndarray) -> tuple[np.ndarray, bool]:
     if raw_profile.size < 8 or float(raw_profile.max()) <= 0:
         raise AnalysisInputError("No se detecto senal util en la imagen cargada.")
 
-    threshold = max(float(raw_profile.max()) * 0.12, float(raw_profile.mean()))
+    threshold = max(float(raw_profile.max()) * 0.08, float(raw_profile.mean()) * 0.75)
     active_indices = np.flatnonzero(raw_profile >= threshold)
     if active_indices.size < 8:
         return raw_profile.astype(float), False
