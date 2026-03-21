@@ -1,13 +1,23 @@
-import { getValidationSummaryCsvUrl, getValidationSummaryPdfUrl } from "../lib/api";
-import type { ValidationSummaryRecord } from "../types";
+import { getStudyPdfUrl, getValidationSummaryCsvUrl, getValidationSummaryPdfUrl } from "../lib/api";
+import type { StudyRecord, ValidationSummaryRecord } from "../types";
 
 type Props = {
   summary: ValidationSummaryRecord | null;
+  study?: StudyRecord | null;
 };
 
-export function ValidationSummaryPanel({ summary }: Props) {
+export function ValidationSummaryPanel({ summary, study = null }: Props) {
   const csvUrl = getValidationSummaryCsvUrl();
-  const pdfUrl = getValidationSummaryPdfUrl();
+  const pdfUrl = study ? getStudyPdfUrl(study.id) : getValidationSummaryPdfUrl();
+  const allFractionErrorsZero =
+    summary !== null &&
+    summary.by_fraction.length > 0 &&
+    summary.by_fraction.every(
+      (item) =>
+        item.mean_absolute_percentage_error === 0 &&
+        item.max_absolute_percentage_error === 0 &&
+        item.mean_absolute_concentration_error === 0,
+    );
 
   if (!summary) {
     return (
@@ -31,7 +41,7 @@ export function ValidationSummaryPanel({ summary }: Props) {
             href={csvUrl}
             className="inline-flex items-center justify-center rounded-full border border-input-border bg-input-bg px-4 py-2 text-sm font-medium text-title-h2 transition hover:border-title-h1"
           >
-            Exportar CSV
+            {study ? "CSV resumen global" : "Exportar CSV"}
           </a>
           <a
             href={pdfUrl}
@@ -40,10 +50,16 @@ export function ValidationSummaryPanel({ summary }: Props) {
             className="inline-flex items-center justify-center rounded-full px-4 py-2 text-sm font-medium text-btn-text shadow-glow transition hover:brightness-110"
             style={{ background: "linear-gradient(90deg, #2F7FD7 0%, #47B4F6 100%)" }}
           >
-            Exportar PDF
+            {study ? "PDF del estudio" : "Exportar PDF"}
           </a>
         </div>
       </div>
+
+      {study ? (
+        <div className="mt-4 rounded-2xl border border-input-border bg-input-bg px-4 py-3 text-sm text-input-text">
+          En esta vista, el PDF exporta el estudio actual. El CSV sigue mostrando el resumen agregado de validacion.
+        </div>
+      ) : null}
 
       <div className="mt-6 grid gap-4 md:grid-cols-4">
         <MetricCard label="Estudios totales" value={String(summary.total_studies)} />
@@ -143,6 +159,11 @@ export function ValidationSummaryPanel({ summary }: Props) {
 
           <div className="rounded-[24px] border border-input-border bg-input-bg p-4">
             <h3 className="text-sm font-semibold uppercase tracking-[0.22em] text-title-h1">Error por fraccion</h3>
+            {allFractionErrorsZero ? (
+              <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+                Valores en 0 pueden ser normales: suele indicar que la referencia guardada coincide con el resultado del algoritmo en las calibraciones almacenadas.
+              </div>
+            ) : null}
             <div className="mt-4 overflow-hidden rounded-2xl border border-input-border bg-card">
               <div className="grid grid-cols-[1fr_1fr_1fr_1fr] gap-3 border-b border-input-border px-4 py-3 text-xs uppercase tracking-[0.2em] text-input-text">
                 <span>Fraccion</span>

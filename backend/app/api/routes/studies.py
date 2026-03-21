@@ -20,6 +20,7 @@ from app.services.artifact_storage import ArtifactStorageService
 from app.services.artifact_storage import get_artifact_storage_service
 from app.services.validation_reports import build_validation_summary_csv
 from app.services.validation_reports import build_validation_summary_pdf
+from app.services.validation_reports import build_study_report_pdf
 
 router = APIRouter()
 
@@ -59,6 +60,26 @@ def export_validation_summary_pdf(
     filename = f"prosoft-validation-summary-{datetime.now().strftime('%Y%m%d-%H%M%S')}.pdf"
     return Response(
         content=build_validation_summary_pdf(summary),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{study_id}/report.pdf")
+def export_study_report_pdf(
+    study_id: str,
+    repository: StudyRepository = Depends(get_study_repository),
+) -> Response:
+    study = repository.get(study_id)
+    if study is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Study not found",
+        )
+
+    filename = f"prosoft-study-{study.sample_code}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.pdf"
+    return Response(
+        content=build_study_report_pdf(study),
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

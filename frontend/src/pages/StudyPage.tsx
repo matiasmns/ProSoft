@@ -103,7 +103,7 @@ export function StudyPage({ study, validationSummary, onCalibrationSaved, onStud
 
       {/* Row 2: ValidationSummaryPanel + StudyForm */}
       <div className="mt-6 grid gap-6 xl:grid-cols-1">
-        <ValidationSummaryPanel summary={validationSummary} />
+        <ValidationSummaryPanel summary={validationSummary} study={study} />
 
         <section className="rounded-[32px] bg-card p-6 shadow-glow md:p-8 hidden">
           <div className="mb-6">

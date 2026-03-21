@@ -7,6 +7,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.schemas.studies import StudyRecord
 from app.schemas.studies import ValidationSummaryRecord
 
 
@@ -209,6 +210,130 @@ def build_validation_summary_pdf(summary: ValidationSummaryRecord) -> bytes:
             [34 * mm, 58 * mm, 34 * mm, 20 * mm, 34 * mm],
         ),
     ]
+    document.build(elements)
+    return buffer.getvalue()
+
+
+def build_study_report_pdf(study: StudyRecord) -> bytes:
+    buffer = BytesIO()
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+    )
+    styles = getSampleStyleSheet()
+
+    elements = [
+        Paragraph("ProSoft - Study Report", styles["Title"]),
+        Spacer(1, 8),
+        Paragraph(
+            (
+                f"Patient: {study.patient_name} ({study.patient_id}) | "
+                f"Sample: {study.sample_code} | Input: {study.input_kind} | "
+                f"Total proteins: {study.total_proteins} g/dL"
+            ),
+            styles["BodyText"],
+        ),
+        Spacer(1, 10),
+        Paragraph("Study Overview", styles["Heading2"]),
+        _build_table(
+            [
+                ["Metric", "Value"],
+                ["Patient", study.patient_name],
+                ["Patient ID", study.patient_id],
+                ["Sample code", study.sample_code],
+                ["Collected at", study.sample_collected_at.isoformat() if study.sample_collected_at else "n/d"],
+                ["Operator", study.sample_operator_name or "n/d"],
+                ["Input kind", study.input_kind],
+                ["Source file", study.source_filename],
+                ["Status", study.status],
+                ["Algorithm version", study.algorithm_version],
+                ["Created at", study.created_at.isoformat()],
+            ],
+            [60 * mm, 100 * mm],
+        ),
+        Spacer(1, 10),
+        Paragraph("Fractions", styles["Heading2"]),
+        _build_table(
+            [["Code", "Label", "Percentage", "Concentration"]]
+            + [
+                [
+                    fraction.code,
+                    fraction.label,
+                    f"{fraction.percentage}%",
+                    f"{fraction.concentration} g/dL",
+                ]
+                for fraction in study.fractions
+            ],
+            [24 * mm, 58 * mm, 40 * mm, 46 * mm],
+        ),
+        Spacer(1, 10),
+    ]
+
+    if study.calibration is None:
+        elements.extend(
+            [
+                Paragraph("Calibration", styles["Heading2"]),
+                Paragraph("This study does not have a saved expert calibration yet.", styles["BodyText"]),
+            ]
+        )
+    else:
+        calibration = study.calibration
+        elements.extend(
+            [
+                Paragraph("Calibration Summary", styles["Heading2"]),
+                _build_table(
+                    [
+                        ["Metric", "Value"],
+                        ["Calibrated by", calibration.calibrated_by],
+                        ["Calibrated at", calibration.calibrated_at.isoformat()],
+                        ["Case", calibration.case_label or "n/d"],
+                        ["Method", calibration.reference_method or "n/d"],
+                        ["Profile", calibration.profile_category or "n/d"],
+                        ["MAPE", f"{calibration.summary.mean_absolute_percentage_error}%"],
+                        ["Max error", f"{calibration.summary.max_absolute_percentage_error}%"],
+                        ["Mean concentration error", f"{calibration.summary.mean_absolute_concentration_error} g/dL"],
+                        ["Within +/-2 pts", str(calibration.summary.within_two_percentage_points)],
+                        ["Within +/-5 pts", str(calibration.summary.within_five_percentage_points)],
+                    ],
+                    [60 * mm, 100 * mm],
+                ),
+                Spacer(1, 10),
+                Paragraph("Fraction Comparison", styles["Heading2"]),
+                _build_table(
+                    [["Fraction", "Alg %", "Ref %", "Delta", "Alg g/dL", "Ref g/dL", "Delta g/dL"]]
+                    + [
+                        [
+                            comparison.label,
+                            f"{comparison.algorithm_percentage}%",
+                            f"{comparison.reference_percentage}%",
+                            f"{comparison.delta_percentage}",
+                            f"{comparison.algorithm_concentration}",
+                            f"{comparison.reference_concentration}",
+                            f"{comparison.delta_concentration}",
+                        ]
+                        for comparison in calibration.comparisons
+                    ],
+                    [30 * mm, 20 * mm, 20 * mm, 20 * mm, 24 * mm, 24 * mm, 26 * mm],
+                ),
+            ]
+        )
+
+    if study.technical_alerts:
+        elements.extend(
+            [
+                Spacer(1, 10),
+                Paragraph("Technical Alerts", styles["Heading2"]),
+                _build_table(
+                    [["Alert"]] + [[alert] for alert in study.technical_alerts],
+                    [160 * mm],
+                ),
+            ]
+        )
+
     document.build(elements)
     return buffer.getvalue()
 

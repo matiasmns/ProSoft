@@ -5,6 +5,7 @@ import type { DensitogramPoint, FractionCode, FractionSegment } from "../types";
 type Props = {
   data: DensitogramPoint[];
   segments: FractionSegment[];
+  onBoundariesChange?: (boundaries: number[]) => void;
 };
 
 const SEGMENT_COLORS: Record<FractionCode, { fill: string; stroke: string }> = {
@@ -15,9 +16,10 @@ const SEGMENT_COLORS: Record<FractionCode, { fill: string; stroke: string }> = {
   GAM: { fill: "rgba(128, 90, 213, 0.18)", stroke: "#6B46C1" },
 };
 
-export function DensitogramChart({ data, segments }: Props) {
+export function DensitogramChart({ data, segments, onBoundariesChange }: Props) {
   const yMax = data.reduce((maxValue, point) => Math.max(maxValue, point.y), 0);
   const chartMaxY = yMax > 0 ? yMax * 1.18 : 1;
+  const boundaryPositions = segments.slice(0, -1).map((segment) => segment.end_x);
   const segmentTraces = segments.map((segment) => {
     const segmentPoints = buildSegmentSeries(data, segment.start_x, segment.end_x);
     return {
@@ -51,10 +53,12 @@ export function DensitogramChart({ data, segments }: Props) {
     x1: segment.end_x,
     y0: 0,
     y1: chartMaxY,
+    editable: Boolean(onBoundariesChange),
+    layer: "above",
     line: {
-      color: "rgba(75, 84, 98, 0.35)",
-      width: 1,
-      dash: "dot",
+      color: "rgba(75, 84, 98, 0.58)",
+      width: onBoundariesChange ? 2 : 1,
+      dash: onBoundariesChange ? "dash" : "dot",
     },
   }));
   const annotations = segments.map((segment) => ({
@@ -71,10 +75,44 @@ export function DensitogramChart({ data, segments }: Props) {
     borderwidth: 1,
     borderpad: 3,
   }));
+  const helperAnnotation = onBoundariesChange
+    ? [
+        {
+          x: 0.995,
+          y: chartMaxY,
+          xanchor: "right" as const,
+          yanchor: "top" as const,
+          text: "Arrastra los divisores",
+          showarrow: false,
+          font: { size: 11, color: "#4B5462" },
+          bgcolor: "rgba(255,255,255,0.88)",
+          bordercolor: "#DFE5F1",
+          borderwidth: 1,
+          borderpad: 4,
+        },
+      ]
+    : [];
 
   return (
     <Plot
       data={[...segmentTraces, curveTrace]}
+      onRelayout={(eventData: Record<string, unknown>) => {
+        if (!onBoundariesChange) {
+          return;
+        }
+
+        const nextBoundaries = extractBoundaryPositions(eventData, boundaryPositions);
+        if (!nextBoundaries) {
+          return;
+        }
+
+        const hasChanged = nextBoundaries.some(
+          (boundary, index) => Math.abs(boundary - boundaryPositions[index]) > 0.0005,
+        );
+        if (hasChanged) {
+          onBoundariesChange(nextBoundaries);
+        }
+      }}
       layout={{
         title: { text: "Densitograma segmentado", font: { color: "#263B68" } },
         autosize: true,
@@ -82,6 +120,7 @@ export function DensitogramChart({ data, segments }: Props) {
         plot_bgcolor: "#F8F8FB",
         font: { color: "#4B5462" },
         margin: { t: 52, r: 20, b: 40, l: 48 },
+        dragmode: "pan",
         xaxis: {
           title: "Migracion relativa",
           gridcolor: "#DFE5F1",
@@ -96,13 +135,56 @@ export function DensitogramChart({ data, segments }: Props) {
           range: [0, chartMaxY],
         },
         shapes: boundaryShapes,
-        annotations,
+        annotations: [...annotations, ...helperAnnotation],
       }}
-      config={{ displayModeBar: false, responsive: true }}
+      config={{
+        displayModeBar: false,
+        responsive: true,
+        edits: onBoundariesChange ? { shapePosition: true } : undefined,
+      }}
       style={{ width: "100%", height: "100%" }}
       useResizeHandler
     />
   );
+}
+
+function extractBoundaryPositions(
+  eventData: Record<string, unknown>,
+  currentBoundaries: number[],
+): number[] | null {
+  const nextBoundaries = [...currentBoundaries];
+  let hasBoundaryUpdate = false;
+
+  const rawShapes = eventData.shapes;
+  if (Array.isArray(rawShapes)) {
+    rawShapes.forEach((shape, index) => {
+      if (index >= nextBoundaries.length || !shape || typeof shape !== "object") {
+        return;
+      }
+      const x0 = Number((shape as { x0?: unknown }).x0);
+      if (Number.isFinite(x0)) {
+        nextBoundaries[index] = x0;
+        hasBoundaryUpdate = true;
+      }
+    });
+  }
+
+  currentBoundaries.forEach((boundary, index) => {
+    const x0 = eventData[`shapes[${index}].x0`];
+    const x1 = eventData[`shapes[${index}].x1`];
+    const nextValue =
+      typeof x0 === "number"
+        ? x0
+        : typeof x1 === "number"
+          ? x1
+          : boundary;
+    if (Number.isFinite(nextValue) && Math.abs(nextValue - boundary) > 0.0005) {
+      nextBoundaries[index] = nextValue;
+      hasBoundaryUpdate = true;
+    }
+  });
+
+  return hasBoundaryUpdate ? nextBoundaries : null;
 }
 
 function buildSegmentSeries(

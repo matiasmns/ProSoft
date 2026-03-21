@@ -41,6 +41,10 @@ export function getValidationSummaryPdfUrl(): string {
   return `${API_BASE_URL}/api/v1/studies/validation/summary/export.pdf`;
 }
 
+export function getStudyPdfUrl(studyId: string): string {
+  return `${API_BASE_URL}/api/v1/studies/${studyId}/report.pdf`;
+}
+
 export async function fetchStudyAudit(studyId: string): Promise<AuditEventRecord[]> {
   const response = await fetch(`${API_BASE_URL}/api/v1/studies/${studyId}/audit`);
   if (!response.ok) {
