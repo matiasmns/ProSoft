@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { Sidebar } from "../components/Sidebar";
 import { StudyForm } from "../components/StudyForm";
 import { ValidationSummaryPanel } from "../components/ValidationSummaryPanel";
 import { createStudy } from "../lib/api";
@@ -14,8 +15,12 @@ type Props = {
 };
 
 export function HomePage({ health, studies, validationSummary, onStudyCreated, onSelectStudy }: Props) {
+  const [activeSection, setActiveSection] = useState("dashboard");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const calibratedCount =
+    validationSummary?.calibrated_studies ?? studies.filter((s) => s.calibration !== null).length;
 
   async function handleCreateStudy(payload: StudyCreateInput) {
     setError(null);
@@ -32,76 +37,81 @@ export function HomePage({ health, studies, validationSummary, onStudyCreated, o
     }
   }
 
-  const calibratedCount =
-    validationSummary?.calibrated_studies ?? studies.filter((s) => s.calibration !== null).length;
-
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-8 px-5 py-8 md:px-8 lg:px-10">
-      {/* Hero */}
-      <section className="overflow-hidden rounded-[36px] bg-card shadow-glow">
-        <div className="grid gap-8 p-8 lg:grid-cols-[1.2fr_0.8fr]">
-          <div>
-            <p className="text-sm uppercase tracking-[0.32em] text-title-h1">ProSoft</p>
-            <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-tight text-title-h1 md:text-6xl">
-              Flujo operativo con lectura real, calibracion por referencia y trazabilidad completa.
-            </h1>
-            <p className="mt-5 max-w-2xl text-base text-input-text md:text-lg">
-              Extrae perfiles reales desde imagen o curva, conserva artefactos, guarda referencia experta y calcula
-              desvio por fraccion.
-            </p>
-          </div>
-          <div className="grid content-start gap-4 rounded-[28px] bg-input-bg p-6 shadow-glow">
-            <StatRow label="Backend" value={health} />
-            <StatRow label="Estudios cargados" value={String(studies.length)} />
-            <StatRow label="Con calibracion" value={String(calibratedCount)} />
-            <div className="rounded-2xl border border-input-border bg-input-bg px-4 py-3 text-sm text-input-text">
-              Compara resultado del algoritmo contra referencia experta y consolida metricas de validacion en lote.
+    <div className="flex min-h-screen bg-input-bg">
+      <Sidebar
+        health={health}
+        studyCount={studies.length}
+        calibratedCount={calibratedCount}
+        activeSection={activeSection}
+        onSectionChange={setActiveSection}
+      />
+
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto flex max-w-5xl flex-col gap-8 px-5 py-8 pl-16 md:px-8 lg:pl-8 lg:pt-8">
+          {/* Dashboard / Hero */}
+          <section id="dashboard" className="overflow-hidden rounded-[36px] bg-card shadow-glow">
+            <div className="grid gap-6 p-6 md:p-8 lg:grid-cols-[1.2fr_0.8fr]">
+              <div>
+                <p className="text-xs uppercase tracking-[0.32em] text-input-text">ElectroLab Analytics</p>
+                <h1 className="mt-3 text-2xl font-semibold leading-snug text-title-h1 md:text-3xl">
+                  Sistema de analisis de electroforesis serica para laboratorios clinicos.
+                </h1>
+              </div>
+              <div className="grid content-start gap-3 rounded-[24px] bg-input-bg p-5">
+                <StatRow label="Estado de DB" value={health} />
+                <StatRow label="Estudios cargados" value={String(studies.length)} />
+                <StatRow label="Con calibracion" value={String(calibratedCount)} />
+              </div>
             </div>
-          </div>
-        </div>
-      </section>
+          </section>
 
-      <ValidationSummaryPanel summary={validationSummary} />
+          {/* New study form */}
+          <section id="new-study" className="rounded-[32px] bg-card p-6 shadow-glow md:p-8">
+            <div className="mb-6">
+              <p className="text-xs uppercase tracking-[0.28em] text-input-text">Nuevo estudio</p>
+              <h2 className="mt-2 text-2xl font-semibold text-title-h2">Carga y analisis inicial</h2>
+            </div>
+            <StudyForm onSubmit={handleCreateStudy} isSubmitting={isSubmitting} />
+            {error ? (
+              <div className="mt-4 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {error}
+              </div>
+            ) : null}
+          </section>
 
-      {/* New study form */}
-      <section className="rounded-[32px] bg-card p-6 shadow-glow md:p-8">
-        <div className="mb-6">
-          <p className="text-sm uppercase tracking-[0.28em] text-title-h1">Nuevo estudio</p>
-          <h2 className="mt-2 text-2xl font-semibold text-title-h2">Carga y analisis inicial</h2>
-        </div>
-        <StudyForm onSubmit={handleCreateStudy} isSubmitting={isSubmitting} />
-        {error ? (
-          <div className="mt-4 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </div>
-        ) : null}
-      </section>
+          {/* Validation */}
+          <section id="validation">
+            <ValidationSummaryPanel summary={validationSummary} />
+          </section>
 
-      {/* Studies list */}
-      <section className="grid gap-4">
-        <div>
-          <p className="text-sm uppercase tracking-[0.28em] text-title-h1">Estudios</p>
-          <h2 className="mt-2 text-2xl font-semibold text-title-h2">Resultados y calibracion</h2>
+          {/* Studies list */}
+          <section id="studies" className="grid gap-4">
+            <div>
+              <p className="text-xs uppercase tracking-[0.28em] text-input-text">Estudios</p>
+              <h2 className="mt-2 text-2xl font-semibold text-title-h2">Resultados y calibracion</h2>
+            </div>
+            {studies.length === 0 ? (
+              <div className="rounded-[28px] border border-dashed border-input-border bg-card px-6 py-10 text-center text-input-text">
+                Todavia no hay estudios. Crea el primero desde el formulario superior.
+              </div>
+            ) : (
+              <div className="grid gap-3">
+                {studies.map((study) => (
+                  <button
+                    key={study.id}
+                    onClick={() => onSelectStudy(study.id)}
+                    className="w-full overflow-hidden rounded-[24px] border border-input-border bg-card text-left shadow-glow transition hover:border-title-h1/40 hover:shadow-lg focus:outline-none"
+                  >
+                    <StudyListItem study={study} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
-        {studies.length === 0 ? (
-          <div className="rounded-[28px] border border-dashed border-input-border bg-card px-6 py-10 text-center text-input-text">
-            Todavia no hay estudios. Crea el primero desde el formulario superior.
-          </div>
-        ) : (
-          <div className="grid gap-3">
-            {studies.map((study) => (
-              <button
-                key={study.id}
-                onClick={() => onSelectStudy(study.id)}
-                className="w-full overflow-hidden rounded-[24px] border border-input-border bg-card text-left shadow-glow transition hover:border-title-h1/40 hover:shadow-lg focus:outline-none"
-              >
-                <StudyListItem study={study} />
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
 
@@ -139,7 +149,7 @@ function StudyListItem({ study }: { study: StudyRecord }) {
 
 function StatRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between rounded-2xl border border-input-border bg-input-bg px-4 py-3">
+    <div className="flex items-center justify-between rounded-2xl border border-input-border bg-card px-4 py-3">
       <span className="text-sm text-input-text">{label}</span>
       <span className="font-semibold text-title-h1">{value}</span>
     </div>

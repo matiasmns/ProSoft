@@ -54,7 +54,7 @@ export function StudyCard({ study }: Props) {
           </div>
           <div>
             <h4 className="text-sm font-semibold uppercase tracking-[0.24em] text-title-h1">Alertas tecnicas</h4>
-            <div className="mt-4 grid gap-3">
+            <div className="mt-4 max-h-48 overflow-y-auto grid gap-3 pr-1">
               {study.technical_alerts.length === 0 ? (
                 <div className="rounded-2xl border border-input-border bg-input-bg px-4 py-3 text-sm text-input-text">Sin alertas tecnicas.</div>
               ) : (
