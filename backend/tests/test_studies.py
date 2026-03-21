@@ -172,6 +172,51 @@ def test_validation_summary_aggregates_calibrated_studies(client: TestClient) ->
     assert summary["recent_calibrations"][0]["profile_category"] == "monoclonal"
 
 
+def test_validation_summary_exports_csv_and_pdf(client: TestClient) -> None:
+    calibrated_response = _create_curve_study(
+        client,
+        patient_name="Paciente Export",
+        patient_id="EXP-001",
+        sample_code="EXP-M-001",
+    )
+    calibrated_study = calibrated_response.json()
+
+    calibration_response = client.post(
+        f"/api/v1/studies/{calibrated_study['id']}/calibration",
+        json={
+            "actor": "test-suite",
+            "notes": "Caso de exportacion.",
+            "case_label": "LAB-EXP-001",
+            "reference_method": "manual_expert",
+            "profile_category": "normal",
+            "fractions": [
+                {
+                    "code": fraction["code"],
+                    "percentage": fraction["percentage"],
+                    "concentration": fraction["concentration"],
+                }
+                for fraction in calibrated_study["fractions"]
+            ],
+        },
+    )
+    assert calibration_response.status_code == 200
+
+    csv_response = client.get("/api/v1/studies/validation/summary/export.csv")
+    assert csv_response.status_code == 200
+    assert csv_response.headers["content-type"].startswith("text/csv")
+    assert "attachment; filename=\"prosoft-validation-summary-" in csv_response.headers["content-disposition"]
+    csv_body = csv_response.content.decode("utf-8")
+    assert "Validation Summary" in csv_body
+    assert "By profile category" in csv_body
+    assert "LAB-EXP-001" in csv_body
+
+    pdf_response = client.get("/api/v1/studies/validation/summary/export.pdf")
+    assert pdf_response.status_code == 200
+    assert pdf_response.headers["content-type"] == "application/pdf"
+    assert "attachment; filename=\"prosoft-validation-summary-" in pdf_response.headers["content-disposition"]
+    assert pdf_response.content.startswith(b"%PDF")
+
+
 def test_invalid_curve_returns_validation_error(client: TestClient) -> None:
     response = client.post(
         "/api/v1/studies/analyze",

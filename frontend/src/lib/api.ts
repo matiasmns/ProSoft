@@ -33,6 +33,14 @@ export async function fetchValidationSummary(): Promise<ValidationSummaryRecord>
   return response.json();
 }
 
+export function getValidationSummaryCsvUrl(): string {
+  return `${API_BASE_URL}/api/v1/studies/validation/summary/export.csv`;
+}
+
+export function getValidationSummaryPdfUrl(): string {
+  return `${API_BASE_URL}/api/v1/studies/validation/summary/export.pdf`;
+}
+
 export async function fetchStudyAudit(studyId: string): Promise<AuditEventRecord[]> {
   const response = await fetch(`${API_BASE_URL}/api/v1/studies/${studyId}/audit`);
   if (!response.ok) {

@@ -1,3 +1,4 @@
+import { getValidationSummaryCsvUrl, getValidationSummaryPdfUrl } from "../lib/api";
 import type { ValidationSummaryRecord } from "../types";
 
 type Props = {
@@ -5,6 +6,9 @@ type Props = {
 };
 
 export function ValidationSummaryPanel({ summary }: Props) {
+  const csvUrl = getValidationSummaryCsvUrl();
+  const pdfUrl = getValidationSummaryPdfUrl();
+
   if (!summary) {
     return (
       <section className="rounded-[32px] bg-card p-6 shadow-glow md:p-8">
@@ -17,10 +21,27 @@ export function ValidationSummaryPanel({ summary }: Props) {
 
   return (
     <section className="rounded-[32px] bg-card p-6 shadow-glow md:p-8">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-sm uppercase tracking-[0.28em] text-title-h1">Validacion</p>
           <h2 className="mt-2 text-2xl font-semibold text-title-h2">Resumen agregado de calibracion</h2>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <a
+            href={csvUrl}
+            className="inline-flex items-center justify-center rounded-full border border-input-border bg-input-bg px-4 py-2 text-sm font-medium text-title-h2 transition hover:border-title-h1"
+          >
+            Exportar CSV
+          </a>
+          <a
+            href={pdfUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center justify-center rounded-full px-4 py-2 text-sm font-medium text-btn-text shadow-glow transition hover:brightness-110"
+            style={{ background: "linear-gradient(90deg, #2F7FD7 0%, #47B4F6 100%)" }}
+          >
+            Exportar PDF
+          </a>
         </div>
       </div>
 

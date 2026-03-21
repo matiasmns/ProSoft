@@ -2,7 +2,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import ValidationError
 
 from app.repositories.study_repository import StudyRepository
@@ -18,6 +18,8 @@ from app.services.analysis import AnalysisInputError
 from app.services.analysis import build_study_record
 from app.services.artifact_storage import ArtifactStorageService
 from app.services.artifact_storage import get_artifact_storage_service
+from app.services.validation_reports import build_validation_summary_csv
+from app.services.validation_reports import build_validation_summary_pdf
 
 router = APIRouter()
 
@@ -34,6 +36,32 @@ def get_validation_summary(
     repository: StudyRepository = Depends(get_study_repository),
 ) -> ValidationSummaryRecord:
     return repository.get_validation_summary()
+
+
+@router.get("/validation/summary/export.csv")
+def export_validation_summary_csv(
+    repository: StudyRepository = Depends(get_study_repository),
+) -> Response:
+    summary = repository.get_validation_summary()
+    filename = f"prosoft-validation-summary-{datetime.now().strftime('%Y%m%d-%H%M%S')}.csv"
+    return Response(
+        content=build_validation_summary_csv(summary),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/validation/summary/export.pdf")
+def export_validation_summary_pdf(
+    repository: StudyRepository = Depends(get_study_repository),
+) -> Response:
+    summary = repository.get_validation_summary()
+    filename = f"prosoft-validation-summary-{datetime.now().strftime('%Y%m%d-%H%M%S')}.pdf"
+    return Response(
+        content=build_validation_summary_pdf(summary),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/{study_id}/audit", response_model=list[AuditEventRecord])
